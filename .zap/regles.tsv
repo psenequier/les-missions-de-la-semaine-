@@ -4,3 +4,8 @@
 10049	IGNORE	(Cache : sans objet pour des fichiers statiques publics)
 10109	IGNORE	(Information : application web moderne)
 90004	IGNORE	(Isolation Spectre : en-têtes impossibles sur GitHub Pages)
+10036	IGNORE	(En-tête Server : vient du petit serveur Python de la CI, pas de GitHub Pages)
+10106	IGNORE	(Site sans HTTPS : seulement la copie locale de la CI ; GitHub Pages est en HTTPS)
+10063	IGNORE	(Permissions-Policy : en-tête impossible sur GitHub Pages)
+10055	IGNORE	(CSP sans frame-ancestors : cette directive ne marche pas dans une balise meta)
+90003	IGNORE	(SRI : la feuille Google Fonts change selon le navigateur, pas d'empreinte possible ; supabase-js en a une)

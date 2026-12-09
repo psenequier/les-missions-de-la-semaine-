@@ -20,7 +20,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Servir le site sur la machine de la CI
-        run: python3 -m http.server 8000 --bind 0.0.0.0 > /dev/null 2>&1 &
+        # Copie des seuls fichiers suivis (git archive), sans le dossier caché .git,
+        # comme sur GitHub Pages.
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/site"
+          python3 -m http.server 8000 --bind 0.0.0.0 --directory "$RUNNER_TEMP/site" > /dev/null 2>&1 &
       - name: Scan ZAP actif, uniquement sur la copie de la CI
         uses: zaproxy/action-full-scan@3c58388149901b9a03b7718852c5ba889646c27c # v0.13.0
         with:
