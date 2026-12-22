@@ -4,7 +4,7 @@
 
 -- ───────── Semaines terminées ─────────
 -- Une semaine va du lundi au dimanche (heure de Paris). Une fois finie, ses points sont gardés :
--- on ne peut plus les annuler, ni ajouter des points avec une date passée.
+-- on ne peut plus les annuler, ni en ajouter.
 -- Seule la suppression d'un enfant (ou d'une famille) efface encore tout son historique.
 create or replace function public.debut_semaine() returns timestamptz
 language sql stable set search_path = public as $$
@@ -15,7 +15,11 @@ create or replace function public.semaine_terminee() returns trigger
 language plpgsql set search_path = public as $$
 begin
   if tg_op = 'INSERT' then
-    new.created_at := now();  -- la date des points est toujours celle du serveur
+    -- La date des points est celle du serveur, sauf pour des points gagnés remis
+    -- un jour déjà passé de la semaine en cours (voir remettre_points).
+    if new.points <= 0 or new.created_at is null or new.created_at > now() or new.created_at < debut_semaine() then
+      new.created_at := now();
+    end if;
     return new;
   end if;
   -- pg_trigger_depth() > 1 : suppression qui suit celle d'un enfant ou d'une famille

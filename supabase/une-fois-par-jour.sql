@@ -13,7 +13,7 @@ begin
     if exists (
       select 1 from events e
       where e.child_id = new.child_id and e.label = new.label and e.points > 0
-        and (e.created_at at time zone 'Europe/Paris')::date = (now() at time zone 'Europe/Paris')::date
+        and (e.created_at at time zone 'Europe/Paris')::date = (new.created_at at time zone 'Europe/Paris')::date
     ) then
       raise exception 'deja_fait' using errcode = 'P0001';
     end if;

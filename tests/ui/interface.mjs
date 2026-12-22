@@ -273,6 +273,56 @@ for (const mauvais of ["javascript:alert(1)", "https://ko-fi.com.exemple.test/x"
   await q.close();
 }
 
+// Jours précédents : un mercredi, on remet des points oubliés le lundi.
+{
+  const j = await navigateur.newPage({ viewport: { width: 375, height: 800 }, locale: "fr-FR" });
+  const finJ = await suivre(j);
+  j.on("pageerror", x => erreurs.push(x.message));
+  await j.route(u => ["fonts.googleapis.com", "fonts.gstatic.com"].includes(u.hostname), r => r.abort());
+  await mesure(j);
+  await j.clock.setFixedTime(new Date(2026, 11, 23, 15, 0));
+  const pause = ms => j.waitForTimeout(ms), jour = d => `#day-chips [data-day="2026-12-${d}"]`;
+  const evts = () => j.evaluate(() => window.__db.events.filter(x => x.family_id !== "fx").map(x => ({ label: x.label, points: x.points, jour: new Date(x.created_at).getDate() })));
+  await j.goto(U); await pause(300);
+  await j.fill("#auth-email", "parent@exemple.test"); await j.fill("#auth-password", "motdepasse"); await j.click("#auth-submit"); await pause(400);
+  await j.fill("#create-name", "Famille Jours"); await j.click("#create-form button"); await pause(600);
+    await j.fill("#guide-kid-name", "Enfant 1"); await j.click("#guide-kid-form button"); await pause(300); await j.click("#guide-hide");
+  verifier(await j.isHidden("#day-pick"), "« Mes points » reste sur aujourd'hui, sans choix du jour");
+  await j.click('[data-earn$="|t:0"]'); await pause(300);
+  await j.click('.tab[href="#oublis"]'); await pause(300);
+  verifier(await j.isVisible("#day-pick") && await j.locator("#day-chips .day-chip").count() === 2 && await j.getAttribute(jour(22), "aria-pressed") === "true", "l'onglet « Jours oubliés » propose lundi et mardi, et s'ouvre sur hier");
+  verifier(await j.getAttribute('.tab[data-view="oubli"]', "aria-current") === "page" && await j.isHidden("#print-btn-points") && await j.isHidden("#don-pill"), "l'onglet est allumé, sans les boutons de « Mes points »");
+  await j.click(jour(21)); await pause(300);
+  verifier((await j.textContent("#today")).includes("lundi 21 décembre") && await j.getAttribute(jour(21), "aria-pressed") === "true", "toucher lundi ouvre lundi, et la page le dit");
+  verifier(await j.isEnabled('[data-earn$="|t:0"]') && !(await j.textContent(".kid .history, .kid .hint")).includes("Chambre"), "une mission faite aujourd'hui reste à faire lundi");
+  await j.click('[data-earn$="|t:0"]'); await pause(300);
+  verifier((await evts()).filter(x => x.label === "Chambre rangée").map(x => x.jour).sort().join() === "21,23", "les points remis sont notés au lundi");
+  verifier(await j.isDisabled('[data-earn$="|t:0"]') && (await j.textContent(".kid .total b")).trim() === "6", "la mission ne compte qu'une fois ce jour-là, et le total augmente");
+  await j.click('.kid [data-item^="soir:"]'); await pause(1200);
+  verifier(await j.evaluate(() => window.__db.checks.at(-1).day) === "2026-12-21", "les cases cochées sont notées au lundi");
+  await j.click('[data-bonus$="|soir"]'); await pause(300);
+  verifier((await j.textContent(".kid .given")).includes("points gagnés !") && (await evts()).at(-1).jour === 21, "les missions du soir de lundi donnent leurs points au lundi");
+  await j.click("[data-undo]"); await pause(300);
+  verifier((await evts()).map(x => x.label + x.jour).join() === "Chambre rangée23,Chambre rangée21", "« Annuler le dernier » enlève le dernier ajouté du jour choisi, pas ceux d'aujourd'hui");
+  verifier(await j.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 1, "« Jours oubliés » tient sur un téléphone");
+  await j.click('[data-bonus$="|soir"]'); await pause(300);
+  await j.click('[data-unbonus$="|soir"]'); await pause(200); await j.click('[data-unbonus$="|soir"]'); await pause(300);
+  verifier((await evts()).length === 2, "annuler les missions du soir de lundi marche aussi");
+  await j.evaluate(() => { window.__sansSql = true; }); await j.click('[data-earn$="|t:1"]'); await pause(300);
+  verifier((await j.textContent("#toast")).includes("pas encore prêts") && (await evts()).length === 2, "base pas à jour : un message clair, et aucun point noté au mauvais jour");
+  await j.evaluate(() => { window.__sansSql = false; });
+  await j.click('.tab[href="#points"]'); await pause(300);
+  verifier((await j.textContent("#today")).startsWith("Aujourd'hui") && await j.locator('.kid [data-item^="soir:"].done').count() === 0, "revenir à « Mes points » remontre les cases d'aujourd'hui");
+  await j.click('.tab[href="#oublis"]'); await pause(200); await j.click(jour(21)); await pause(300);
+  await j.clock.setFixedTime(new Date(2026, 11, 24, 8, 0));
+  await j.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await pause(600);
+  verifier((await j.textContent("#today")).includes("mercredi 23") && await j.locator("#day-chips .day-chip").count() === 3, "le lendemain, l'onglet repart d'hier");
+  await j.clock.setFixedTime(new Date(2026, 11, 28, 8, 0));
+  await j.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await pause(600);
+  verifier(await j.isVisible("#day-none") && await j.isHidden("#kids") && await j.isHidden("#rules"), "le lundi, l'onglet dit qu'il n'y a encore rien à rattraper");
+  await finJ(); await j.close();
+}
+
 // Langue : par défaut celle de l'appareil, puis les drapeaux, et le choix reste sur l'appareil.
 verifier(await p.evaluate(() => document.documentElement.lang) === "fr" && await p.getAttribute('[data-lang="fr"]', "aria-checked") === "true" && (await p.textContent("#lang-cur")).trim() === "FR", "appareil en français : site en français, 🇫🇷 FR choisi dans le menu");
 verifier(await p.isHidden("#lang-menu") && await p.locator("#lang-menu [data-lang]").count() === 9, "le menu des langues est fermé et propose 9 langues");
@@ -335,7 +385,7 @@ for (const [code, mesPoints] of Object.entries(AUTRES)) {
   verifier((await e.textContent('.tab[data-view="points"]')).includes(mesPoints) && (["es", "it", "de"].includes(code) || (await e.textContent('.tab[data-view="admin"] .ts')).trim() !== "Admin"), `${code} : les onglets sont traduits (${mesPoints})`);
   verifier(!/\bpoints?\b/.test(await e.textContent("#rules")), `${code} : les règles du jour disent « points » dans la langue choisie`);
   const restes = [];
-  for (const h of ["#points", "#catalogue", "#semaines", "#admin"]) {
+  for (const h of ["#points", "#oublis", "#catalogue", "#semaines", "#admin"]) {
     await e.evaluate(x => (location.hash = x), h); await e.waitForTimeout(250);
     restes.push(...await e.evaluate(() => {
       const r = [], mots = /\b(Ajouter|Enregistrer|enfants?|semaine|Annuler|récompense|famille|Gagner|aujourd'hui|Supprimer|Modifier|Pas encore|Mon compte|Se connecter|Rien|points? gagnés|Missions? du)\b/i;
@@ -347,7 +397,7 @@ for (const [code, mesPoints] of Object.entries(AUTRES)) {
   }
   verifier(restes.length === 0, `${code} : aucun texte resté en français` + (restes.length ? " : " + [...new Set(restes)].join(" | ") : ""));
   await e.setViewportSize({ width: 375, height: 800 });
-  for (const h of ["#points", "#catalogue", "#semaines", "#admin"]) {
+  for (const h of ["#points", "#oublis", "#catalogue", "#semaines", "#admin"]) {
     await e.evaluate(x => (location.hash = x), h); await e.waitForTimeout(200);
     const deborde = await e.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     verifier(deborde <= 1, `${code} ${h} : rien ne déborde sur un téléphone` + (deborde > 1 ? ` (${deborde} px de trop)` : ""));

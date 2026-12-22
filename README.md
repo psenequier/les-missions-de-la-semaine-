@@ -93,6 +93,7 @@ Un bouton « 💛 Soutenir le site » apparaît alors dans l'onglet Administrati
 | `supabase/quitter-famille.sql` | quitter ou supprimer une famille, pour une base déjà créée |
 | `supabase/une-fois-par-jour.sql` | chaque mission ne rapporte des points qu'une fois par jour, pour une base déjà créée |
 | `supabase/semaines-terminees.sql` | les points des semaines terminées ne changent plus, pour une base déjà créée |
+| `supabase/jours-precedents.sql` | remettre des points oubliés un jour passé de la semaine en cours, pour une base déjà créée |
 | `supabase/droits.sql` | ajoute les droits d'accès aux tables à une base déjà créée |
 | `supabase/statistiques.sql` | la page « Statistiques » du super admin, pour une base déjà créée |
 | `supabase/super-admin.sql` | ajoute le super admin à une base déjà créée |

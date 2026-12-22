@@ -65,7 +65,7 @@
   // Rien n'est compté sur un ordinateur de développement (localhost).
   const goatcounter = /^https:\/\/[a-z0-9-]{1,63}\.goatcounter\.com\/count$/.test(gcBrut) && location.hostname !== "localhost" ? gcBrut : "";
   const PAGES = { auth: "connexion", recover: "mot-de-passe", onboard: "nouvelle-famille", super: "super-admin", stats: "statistiques",
-    points: "mes-points", shop: "catalogue", weeks: "semaines", admin: "administration" };
+    points: "mes-points", oubli: "jours-oublies", shop: "catalogue", weeks: "semaines", admin: "administration" };
   let pageComptee = "", premierePage = true;
   function compter(nom) {
     const page = "/" + (PAGES[nom] || "autre");
@@ -81,7 +81,7 @@
   // ───────── État ─────────
   const S = {
     user: null, memberships: [], family: null, role: "member",
-    children: [], rewards: [], events: [], checks: new Set(), checksDay: "",
+    children: [], rewards: [], events: [], checks: new Set(), checksDay: "", oubli: false, day: "", dayFrom: "",
     channel: null, confirmKey: null, confirmTimer: null, busy: false,
     yearShown: new Date().getFullYear(), editingKid: null, pickedChar: "pirate", adminFilled: false, resetArmed: false
   };
@@ -244,7 +244,7 @@
     await enterFamily(m.families, m.role, false);
   }
   async function enterFamily(fam, role, visiting) {
-    S.family = fam; S.role = role; S.visiting = visiting; S.adminFilled = false; S.editingKid = null;
+    S.family = fam; S.role = role; S.visiting = visiting; S.adminFilled = false; S.editingKid = null; S.day = "";
     $("#title").textContent = S.family.name;
     $("#visit-text").textContent = visiting ? t("🛡️ Mode super admin : tu es dans la famille « {name} ».", { name: fam.name }) : "";
     show("#visit", visiting);
@@ -398,9 +398,11 @@
     S.rewards = data;
   }
   async function fetchChecks() {
-    const day = dayKey();
+    const day = activeDay();
     const { data, error } = await sb.from("checks").select("child_id, item").eq("family_id", S.family.id).eq("day", day);
-    if (error) throw error; S.checksDay = day; S.checks = new Set(data.map(c => c.child_id + "|" + c.item));
+    if (error) throw error;
+    if (day !== activeDay()) return; // un autre jour a été choisi entre-temps
+    S.checksDay = day; S.checks = new Set(data.map(c => c.child_id + "|" + c.item));
   }
   async function fetchFamily() {
     const { data, error } = await sb.from("families").select("id, name, invite_code, settings").eq("id", S.family.id).single();
@@ -437,14 +439,63 @@
   setInterval(() => { if (S.family && document.visibilityState === "visible") reload("events", "checks"); }, 60000);
   document.addEventListener("visibilitychange", () => { if (S.family && document.visibilityState === "visible") reload("events", "checks", "children", "rewards", "families"); });
 
+  // ───────── Onglet « Jours oubliés » ─────────
+  // Les mêmes cartes que « Mes points », mais pour un jour déjà passé de la semaine en cours (hier au départ).
+  // « Mes points », lui, montre toujours aujourd'hui.
+  const hasPast = () => dayKey(monday(Date.now())) !== dayKey(); // le lundi, la semaine n'a pas encore de jour passé
+  function activeDay() {
+    const today = dayKey();
+    if (!S.oubli || !hasPast()) return today;
+    if (S.dayFrom !== today) S.day = ""; // choix d'un autre jour : on repart d'hier
+    return S.day || dayKey(addDays(new Date(), -1));
+  }
+  const pastDay = () => activeDay() !== dayKey();
+  const dayDate = key => new Date(key + "T12:00:00");
+  const longDate = d => d.toLocaleDateString(L.locale, { weekday: "long", day: "numeric", month: "long" });
+  const alreadyDone = () => t(pastDay() ? "Déjà fait ce jour-là ✓" : "Déjà fait aujourd'hui ✓ Reviens demain !");
+  // Rien ne s'enregistre tant que les cases à l'écran ne sont pas celles du jour affiché.
+  const dayReady = () => { if (S.checksDay === activeDay()) return true; reload("checks"); return false; };
+  async function changeDay(set) {
+    const before = activeDay();
+    set(); S.confirmKey = null;
+    if (activeDay() === before) return render();
+    S.checks = new Set(); S.checksDay = ""; render();
+    try { await fetchChecks(); } catch { toast(t("Impossible de lire les points pour l'instant. Recharge la page.")); }
+    render();
+  }
+  function chooseDay(key) {
+    const today = dayKey();
+    if (key < today && key >= dayKey(monday(Date.now()))) void changeDay(() => { S.day = key; S.dayFrom = today; });
+  }
+  // Heure donnée à des points remis un jour passé : midi, ou juste après les derniers points de ce jour,
+  // pour que « Annuler le dernier » enlève bien le dernier ajouté.
+  function momentOf(childId, key) {
+    const last = S.events.reduce((a, e) => (e.child_id === childId && dayKey(e.at) === key ? Math.max(a, e.at) : a), 0);
+    const end = addDays(new Date(key + "T00:00:00"), 1).getTime() - 1;
+    return new Date(Math.min(end, Math.max(dayDate(key).getTime(), last + 1000))).toISOString();
+  }
+
   // ───────── Écritures ─────────
+  function eventError(error) {
+    const m = (error.message || "") + " " + (error.code || "");
+    if (/deja_fait/.test(m)) return alreadyDone();
+    if (/semaine_terminee/.test(m)) return t("Cette semaine est terminée 🔒 Ses points ne changent plus.");
+    // PGRST202 : la fonction n'existe pas encore dans la base (supabase/jours-precedents.sql pas lancé)
+    if (/PGRST202/.test(m)) return t("Les jours passés ne sont pas encore prêts. Réessaie plus tard.");
+    return OOPS;
+  }
+  // Les missions comptent pour le jour affiché ; les achats, toujours pour aujourd'hui.
   async function addEvent(childId, points, label) {
-    if (S.busy) return false; S.busy = true;
-    const { error } = await sb.from("events").insert({ family_id: S.family.id, child_id: childId, points, label: String(label).slice(0, 60) });
+    if (S.busy || (points > 0 && !dayReady())) return false;
+    S.busy = true;
+    const lbl = String(label).slice(0, 60);
+    const { error } = points > 0 && pastDay()
+      ? await sb.rpc("remettre_points", { fid: S.family.id, enfant: childId, nb: points, mission: lbl, quand: momentOf(childId, activeDay()) })
+      : await sb.from("events").insert({ family_id: S.family.id, child_id: childId, points, label: lbl });
     S.busy = false;
     if (error) {
-      if (/deja_fait/.test(error.message || "")) { toast(t("Déjà fait aujourd'hui ✓ Reviens demain !")); await fetchEvents(); render(); }
-      else toast(OOPS);
+      toast(eventError(error));
+      if (/deja_fait|semaine_terminee/.test(error.message || "")) { await fetchEvents(); render(); }
       return false;
     }
     await fetchEvents(); render(); return true;
@@ -460,8 +511,9 @@
     await fetchEvents(); render(); toast(t("Annulé"));
   }
   async function toggleCheck(childId, item) {
-    if (S.busy) return; S.busy = true;
-    const key = childId + "|" + item, on = S.checks.has(key), day = dayKey();
+    if (S.busy || !dayReady()) return;
+    S.busy = true;
+    const key = childId + "|" + item, on = S.checks.has(key), day = activeDay();
     // affichage immédiat, puis enregistrement
     on ? S.checks.delete(key) : S.checks.add(key); renderPoints();
     const q = on
@@ -480,7 +532,7 @@
   // ───────── Rendu ─────────
   function render() {
     if (!S.family) return;
-    if (S.checksDay && S.checksDay !== dayKey()) reload("checks");
+    if (S.checksDay && S.checksDay !== activeDay()) reload("checks");
     show("#tab-admin", isAdmin()); showTopLogout();
     renderGuide(); renderPoints(); renderShop(); renderWeeks();
     if (isAdmin()) renderAdminLists();
@@ -504,7 +556,7 @@
     return v === "montre" || !S.children.length || !S.events.length;
   }
   function renderGuide() {
-    const on = guideShown(); show("#guide", on);
+    const on = guideShown() && !S.oubli; show("#guide", on);
     if (!on) return;
     const fid = S.family.id, hasKid = S.children.length > 0;
     const done = { kid: hasKid, missions: !!store.get(stepKey(fid, "missions")), rewards: !!store.get(stepKey(fid, "rewards")), try: !!store.get(stepKey(fid, "try")) };
@@ -560,7 +612,7 @@
 
   // Chaque mission rapporte des points une seule fois par jour et par enfant
   // (la base le vérifie aussi, voir le déclencheur une_fois_par_jour dans schema.sql).
-  const doneToday = (kidId, label) => { const day = dayKey(); return S.events.some(e => e.child_id === kidId && e.label === label && e.points > 0 && dayKey(e.at) === day); };
+  const doneThatDay = (kidId, label) => { const day = activeDay(); return S.events.some(e => e.child_id === kidId && e.label === label && e.points > 0 && dayKey(e.at) === day); };
 
   // ───────── Mes points : missions à cocher, points et filtre par enfant ─────────
   // Le filtre (« Tous » ou un enfant) est gardé sur l'appareil, par famille.
@@ -570,23 +622,34 @@
     return id && kidById(id) ? id : "";
   }
   function renderFilter() {
-    const sel = kidFilter(), many = S.children.length > 1;
+    const sel = kidFilter(), many = S.children.length > 1 && (!S.oubli || hasPast());
     show("#kid-filter", many);
     if (!many) return;
     const chip = (id, icon, label) => `<button type="button" class="chip" data-filter="${id}" aria-pressed="${sel === id}"><span aria-hidden="true">${icon}</span>${label}</button>`;
     // eslint-disable-next-line no-unsanitized/property -- relu : texte échappé par esc() ou catalogue du site
     $("#kid-filter").innerHTML = chip("", "👨‍👩‍👧‍👦", esc(t("Tous"))) + S.children.map(k => chip(k.id, charOf(k).icon, esc(k.name))).join("");
   }
+  // Onglet « Jours oubliés » : les jours déjà passés de la semaine en cours.
+  function renderDays() {
+    show("#day-pick", S.oubli);
+    if (!S.oubli) return;
+    const mon = monday(Date.now()), today = dayKey(), sel = activeDay();
+    show("#day-none", !hasPast());
+    show("#day-hint", hasPast());
+    // eslint-disable-next-line no-unsanitized/property -- relu : dates et noms des jours du site seulement
+    $("#day-chips").innerHTML = DAYN.map((n, i) => ({ n, d: addDays(mon, i) })).filter(x => dayKey(x.d) < today)
+      .map(({ n, d }) => `<button type="button" class="day-chip" data-day="${dayKey(d)}" aria-pressed="${dayKey(d) === sel}" aria-label="${esc(longDate(d))}"><span>${esc(n)}</span><b>${d.getDate()}</b></button>`).join("");
+  }
   function routineBlock(k, part, st) {
     const r = st.routines[part], items = (r.items || []).filter(Boolean);
     const keyOf = i => part + ":" + i + ":" + items[i];
     const done = items.filter((_, i) => S.checks.has(k.id + "|" + keyOf(i))).length;
     const all = items.length > 0 && done === items.length;
-    const given = doneToday(k.id, r.label);
+    const given = doneThatDay(k.id, r.label);
     let bottom;
     if (given) {
       const ck = "unbonus|" + k.id + "|" + part, conf = S.confirmKey === ck;
-      bottom = `<p class="given">${t(part === "matin" ? "+{n} points gagnés ce matin ! 🎉" : "+{n} points gagnés ce soir ! 🎉", { n: r.points })}</p>`
+      bottom = `<p class="given">${t(pastDay() ? "+{n} points gagnés ! 🎉" : part === "matin" ? "+{n} points gagnés ce matin ! 🎉" : "+{n} points gagnés ce soir ! 🎉", { n: r.points })}</p>`
         + `<button class="btn-undo ${conf ? "confirm" : ""}" data-unbonus="${k.id}|${part}">${conf ? t("Sûr ? Touche encore pour annuler") : t("↩︎ Annuler ces {n} points", { n: r.points })}</button>`;
     } else {
       bottom = `<button class="btn-bonus" data-bonus="${k.id}|${part}" ${all ? "" : "disabled"}>${all ? t("Tout est fait ! Prendre mes {n} points", { n: r.points }) : t("Encore {n} à faire", { n: items.length - done })}</button>`;
@@ -599,31 +662,35 @@
   }
   function renderPoints() {
     const st = settings();
-    try { $("#today").textContent = t("Aujourd'hui : {date}", { date: new Date().toLocaleDateString(L.locale, { weekday: "long", day: "numeric", month: "long" }) }); } catch { /* sans effet */ }
-    show("#today", S.children.length > 0);
-    show("#print-btn-points", isAdmin() && S.children.length > 0);
+    const past = pastDay(), day = activeDay(), vide = S.oubli && !hasPast();
+    try { $("#today").textContent = t(past ? "Tu remplis : {date}" : "Aujourd'hui : {date}", { date: longDate(dayDate(day)) }); } catch { /* sans effet */ }
+    $("#today").classList.toggle("past", past);
+    renderDays();
+    show("#today", S.children.length > 0 && !vide);
+    show("#print-btn-points", !S.oubli && isAdmin() && S.children.length > 0);
     renderFilter();
     const tasks = st.tasks.map((x, i) => ({ key: "t:" + i, icon: x.icon, label: x.label, pts: x.points }));
     const rules = [...["matin", "soir"].map(p => st.routines[p]), ...st.tasks];
     const sel = kidFilter(), kids = sel ? S.children.filter(k => k.id === sel) : S.children;
+    show("#kids", !vide);
     $("#kids").classList.toggle("solo", !!sel);
     // eslint-disable-next-line no-unsanitized/property -- relu : texte échappé par esc(), nombres, ou catalogue du site
     $("#kids").innerHTML = kids.length ? kids.map(k => {
-      const hist = S.events.filter(e => e.child_id === k.id).sort((a, b) => b.at - a.at).slice(0, 5), locked = hist.length && weekClosed(hist[0].at);
+      const hist = S.events.filter(e => e.child_id === k.id && (!past || dayKey(e.at) === day)).sort((a, b) => b.at - a.at).slice(0, 5), locked = hist.length && weekClosed(hist[0].at);
       return `<article class="kid" data-style="${kidStyle(k)}">
         ${kidHead(k, `<div class="total"><b>${total(k.id)}</b><span>${t("points")}</span></div>`)}
         ${["matin", "soir"].map(part => routineBlock(k, part, st)).join("")}
         ${tasks.length ? `<div><h3>${t("Autres missions")}</h3><div class="earn" data-style="margin-top:8px">
           ${tasks.map(b => {
-            const fait = doneToday(k.id, b.label);
-            return `<button class="btn-earn ${fait ? "fait" : ""}" data-earn="${k.id}|${b.key}" ${fait ? "disabled" : ""}><span class="ico" aria-hidden="true">${esc(b.icon)}</span>${esc(shown(b.label))}<span class="pts">${fait ? t("✓ fait aujourd'hui") : "+" + b.pts}</span></button>`;
+            const fait = doneThatDay(k.id, b.label);
+            return `<button class="btn-earn ${fait ? "fait" : ""}" data-earn="${k.id}|${b.key}" ${fait ? "disabled" : ""}><span class="ico" aria-hidden="true">${esc(b.icon)}</span>${esc(shown(b.label))}<span class="pts">${fait ? t(past ? "✓ fait" : "✓ fait aujourd'hui") : "+" + b.pts}</span></button>`;
           }).join("")}
         </div></div>` : ""}
-        <div><h3>${t("Derniers points")}</h3>${hist.length ? `<ul class="history" data-style="margin-top:8px">${hist.map(e => `<li><span>${esc(shown(e.label))} <span class="when">${shortDate(e.at)}</span></span><span class="${e.points > 0 ? "plus" : "minus"}">${e.points > 0 ? "+" : ""}${e.points}</span></li>`).join("")}</ul>` : `<p class="hint" data-style="margin-top:8px">${t("Pas encore de points. Coche tes missions au-dessus !")}</p>`}</div>
+        <div><h3>${t(past ? "Points de ce jour" : "Derniers points")}</h3>${hist.length ? `<ul class="history" data-style="margin-top:8px">${hist.map(e => `<li><span>${esc(shown(e.label))} <span class="when">${shortDate(e.at)}</span></span><span class="${e.points > 0 ? "plus" : "minus"}">${e.points > 0 ? "+" : ""}${e.points}</span></li>`).join("")}</ul>` : `<p class="hint" data-style="margin-top:8px">${t(past ? "Pas encore de points ce jour-là." : "Pas encore de points. Coche tes missions au-dessus !")}</p>`}</div>
         <button class="btn-undo" data-undo="${k.id}" ${hist.length && !locked ? "" : "disabled"}>${locked ? t("🔒 Semaine terminée, plus rien à annuler") : t("↩︎ Annuler le dernier")}</button>
       </article>`;
-    }).join("") : guideShown() ? "" : emptyKids();
-    show("#rules", S.children.length > 0);
+    }).join("") : guideShown() && !S.oubli ? "" : emptyKids();
+    show("#rules", S.children.length > 0 && !vide);
     // eslint-disable-next-line no-unsanitized/property -- relu : texte échappé par esc(), nombres, ou catalogue du site
     $("#rules").innerHTML = `<b>${t("Les règles, une fois par jour :")}</b> ${rules.map(b => `${esc(shown(b.label).toLowerCase())} = <b>${b.points > 1 ? t("{n} points", { n: b.points }) : t("1 point")}</b>`).join(" · ")}`;
   }
@@ -977,10 +1044,10 @@
     if (d.earn) {
       const [kid, key] = d.earn.split("|"), item = settings().tasks[Number(key.slice(2))];
       if (!item) return;
-      if (doneToday(kid, item.label)) return toast(t("Déjà fait aujourd'hui ✓ Reviens demain !"));
+      if (doneThatDay(kid, item.label)) return toast(alreadyDone());
       if (await addEvent(kid, item.points, item.label)) toast(t("Bravo {name} ! +{n} points", { name: (kidById(kid) || {}).name, n: item.points }));
     } else if (d.undo) {
-      const last = S.events.filter(x => x.child_id === d.undo).sort((x, y) => y.at - x.at)[0];
+      const last = S.events.filter(x => x.child_id === d.undo && (!pastDay() || dayKey(x.at) === activeDay())).sort((x, y) => y.at - x.at)[0];
       if (last && !weekClosed(last.at)) void removeEvent(last.id);
     } else if (d.check) {
       const kid = kidById(d.check);
@@ -988,14 +1055,14 @@
       void toggleCheck(d.check, d.item);
     } else if (d.bonus) {
       const [kid, part] = d.bonus.split("|"), r = settings().routines[part];
-      if (doneToday(kid, r.label)) return toast(t("Déjà fait aujourd'hui ✓ Reviens demain !"));
+      if (doneThatDay(kid, r.label)) return toast(alreadyDone());
       if (await addEvent(kid, r.points, r.label)) toast(t("Bravo {name} ! +{n} points", { name: (kidById(kid) || {}).name, n: r.points }));
     } else if (d.unbonus) {
       const [kid, part] = d.unbonus.split("|"), r = settings().routines[part], key = "unbonus|" + kid + "|" + part;
       if (!r) return;
       if (S.confirmKey !== key) return armConfirm(key);
       S.confirmKey = null; clearTimeout(S.confirmTimer);
-      const day = dayKey();
+      const day = activeDay();
       const ev = S.events.filter(x => x.child_id === kid && x.label === r.label && x.points > 0 && dayKey(x.at) === day).sort((x, y) => y.at - x.at)[0];
       if (ev) void removeEvent(ev.id); else render();
     } else if (d.buy) {
@@ -1005,6 +1072,8 @@
       const r = S.rewards.find(x => x.id === rid);
       if (!r || total(kid) < costOf(r)) return render();
       if (await addEvent(kid, -costOf(r), r.title)) toast(t("Super ! {title} pour {name} 🎁", { title: shown(r.title), name: (kidById(kid) || {}).name }));
+    } else if (d.day) {
+      chooseDay(d.day);
     } else if ("filter" in d) {
       store.set(filterKey(S.family.id), d.filter); renderPoints();
     } else if (d.year) {
@@ -1035,12 +1104,13 @@
 
   // ───────── Onglets ─────────
   // « #a-faire » (ancienne page des missions, fusionnée dans « Mes points ») mène à « Mes points ».
-  const VIEWS = { "#catalogue": "shop", "#semaines": "weeks", "#admin": "admin" };
+  const VIEWS = { "#oublis": "oubli", "#catalogue": "shop", "#semaines": "weeks", "#admin": "admin" };
   function showView() {
     if (location.hash === "#a-faire") history.replaceState(null, "", "#points");
     let v = VIEWS[location.hash] || "points";
     if (v === "admin" && !isAdmin()) v = "points";
-    $$(".view").forEach(el => (el.hidden = el.dataset.view !== v));
+    $$(".view").forEach(el => (el.hidden = el.dataset.view !== (v === "oubli" ? "points" : v)));
+    if (S.oubli !== (v === "oubli")) void changeDay(() => { S.oubli = v === "oubli"; S.day = ""; });
     if (S.screen === "app") compter(v);
     $$(".tab").forEach(t => t.setAttribute("aria-current", t.dataset.view === v ? "page" : "false"));
     show("#don-pill", !!kofi && v === "points"); // « Soutenir Basile » : seulement sur « Mes points »

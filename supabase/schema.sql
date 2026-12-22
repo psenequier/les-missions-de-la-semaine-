@@ -268,7 +268,7 @@ begin
     if exists (
       select 1 from events e
       where e.child_id = new.child_id and e.label = new.label and e.points > 0
-        and (e.created_at at time zone 'Europe/Paris')::date = (now() at time zone 'Europe/Paris')::date
+        and (e.created_at at time zone 'Europe/Paris')::date = (new.created_at at time zone 'Europe/Paris')::date
     ) then
       raise exception 'deja_fait' using errcode = 'P0001';
     end if;
@@ -281,7 +281,7 @@ create trigger events_une_fois_par_jour before insert on public.events
 
 -- ───────── Semaines terminées ─────────
 -- Une semaine va du lundi au dimanche (heure de Paris). Une fois finie, ses points sont gardés :
--- on ne peut plus les annuler, ni ajouter des points avec une date passée.
+-- on ne peut plus les annuler, ni en ajouter.
 -- Seule la suppression d'un enfant (ou d'une famille) efface encore tout son historique.
 create or replace function public.debut_semaine() returns timestamptz
 language sql stable set search_path = public as $$
@@ -292,7 +292,11 @@ create or replace function public.semaine_terminee() returns trigger
 language plpgsql set search_path = public as $$
 begin
   if tg_op = 'INSERT' then
-    new.created_at := now();  -- la date des points est toujours celle du serveur
+    -- La date des points est celle du serveur, sauf pour des points gagnés remis
+    -- un jour déjà passé de la semaine en cours (voir remettre_points).
+    if new.points <= 0 or new.created_at is null or new.created_at > now() or new.created_at < debut_semaine() then
+      new.created_at := now();
+    end if;
     return new;
   end if;
   -- pg_trigger_depth() > 1 : suppression qui suit celle d'un enfant ou d'une famille
@@ -304,6 +308,19 @@ end $$;
 drop trigger if exists events_semaine_terminee on public.events;
 create trigger events_semaine_terminee before insert or delete on public.events
   for each row execute function public.semaine_terminee();
+
+-- Remettre des points oubliés un jour déjà passé de la semaine en cours (onglet « Jours oubliés »).
+-- Mêmes droits que d'habitude : les règles de séparation des familles s'appliquent.
+create or replace function public.remettre_points(fid uuid, enfant uuid, nb int, mission text, quand timestamptz) returns void
+language plpgsql set search_path = public as $$
+begin
+  if nb is null or nb <= 0 then raise exception 'points_invalides' using errcode = 'P0001'; end if;
+  if quand is null or quand > now() then raise exception 'jour_a_venir' using errcode = 'P0001'; end if;
+  if quand < debut_semaine() then raise exception 'semaine_terminee' using errcode = 'P0001'; end if;
+  insert into events (family_id, child_id, points, label, created_at) values (fid, enfant, nb, mission, quand);
+end $$;
+revoke all on function public.remettre_points(uuid, uuid, int, text, timestamptz) from public, anon;
+grant execute on function public.remettre_points(uuid, uuid, int, text, timestamptz) to authenticated;
 
 -- « Remettre la semaine à zéro » (administration) : n'efface que la semaine en cours
 create or replace function public.remettre_semaine_a_zero(fid uuid) returns void

@@ -135,6 +135,19 @@ select test.refuse(format('delete from events where id = %L', :'ev_vieux'), 'mê
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 insert into events (family_id, child_id, points, label, created_at) values (:'fa', :'ks', 3, 'antidaté', now() - interval '10 days');
 select test.egal((select count(*) from events where label = 'antidaté' and created_at < public.debut_semaine()), 0, 'des points ajoutés avec une date passée comptent pour la semaine en cours');
+
+-- Jours précédents : on remet des points un jour passé de la semaine en cours (ici, à son tout début)
+select public.remettre_points(:'fa', :'ks', 3, 'oubli', public.debut_semaine());
+select test.egal((select count(*) from events where label = 'oubli' and created_at = public.debut_semaine()), 1, 'des points oubliés sont notés au jour choisi');
+select test.refuse(format('select public.remettre_points(%L, %L, 3, %L, public.debut_semaine() + interval ''1 second'')', :'fa', :'ks', 'oubli'), 'la même mission deux fois le même jour passé');
+select test.refuse(format('select public.remettre_points(%L, %L, 3, %L, public.debut_semaine() - interval ''1 second'')', :'fa', :'ks', 'trop tard'), 'remettre des points une semaine terminée');
+select test.refuse(format('select public.remettre_points(%L, %L, 3, %L, now() + interval ''1 day'')', :'fa', :'ks', 'trop tôt'), 'donner des points un jour à venir');
+select test.refuse(format('select public.remettre_points(%L, %L, -3, %L, public.debut_semaine())', :'fa', :'ks', 'achat'), 'un achat avec une date passée');
+insert into events (family_id, child_id, points, label, created_at) values (:'fa', :'ks', -1, 'achat antidaté', public.debut_semaine());
+select test.egal((select count(*) from events where label = 'achat antidaté' and created_at > public.debut_semaine()), 1, 'un achat est toujours noté à la date du serveur');
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+select test.refuse(format('select public.remettre_points(%L, %L, 3, %L, public.debut_semaine())', :'fa', :'ks', 'intrus'), 'B remet des points dans la famille A');
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 insert into events (family_id, child_id, points, label) values (:'fa', :'ks', 2, 'cette semaine') returning id as ev_neuf \gset
 delete from events where id = :'ev_neuf';
 select test.egal((select count(*) from events where id = :'ev_neuf'), 0, 'on peut encore annuler des points de la semaine en cours');
