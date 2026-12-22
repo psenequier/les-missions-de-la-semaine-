@@ -1054,11 +1054,16 @@
   window.addEventListener("hashchange", showView);
 
   // ───────── Pouvoirs des personnages ─────────
-  const FIST = '<svg class="fist" viewBox="0 0 96 84" aria-hidden="true"><defs><linearGradient id="skin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f9d9b1"/><stop offset=".55" stop-color="#efbd89"/><stop offset="1" stop-color="#c9824b"/></linearGradient></defs>'
-    + '<path d="M4 28 C14 20 30 14 46 13 C56 6 72 6 80 14 C92 16 95 30 90 38 C96 46 94 60 84 64 C82 74 68 80 54 76 C40 80 20 74 4 60 Z" fill="url(#skin)" stroke="#5a3520" stroke-width="3.5" stroke-linejoin="round"/>'
-    + '<path d="M62 12 C66 22 66 30 62 38 M80 15 C84 24 84 32 80 38 M62 38 C70 40 80 40 90 38 M64 40 C68 48 68 56 64 64 M64 64 C72 66 78 66 84 64" fill="none" stroke="#5a3520" stroke-width="3" stroke-linecap="round"/>'
-    + '<path d="M22 54 C34 44 48 44 58 52 C52 60 40 62 30 60" fill="#f3c796" stroke="#5a3520" stroke-width="3" stroke-linejoin="round"/>'
-    + '<path d="M50 20 C58 18 66 18 72 20" stroke="#fff" stroke-opacity=".6" stroke-width="3" stroke-linecap="round" fill="none"/></svg>';
+  // Main ouverte du pirate élastique (dessin original) : gant de cuir turquoise sans bouts de doigts, ancre dans la paume.
+  const DOIGTS = [["M72 52 L58 20", 20], ["M94 56 L122 28", 19], ["M102 70 L140 58", 20], ["M102 86 L139 91", 19], ["M94 100 L124 118", 17]];
+  const trait = (d, w, couleur) => `<path d="${d}" stroke="${couleur}" stroke-width="${w}"/>`;
+  const MAIN = '<svg class="main" viewBox="0 0 160 150" aria-hidden="true"><g fill="none" stroke-linecap="round" stroke-linejoin="round">'
+    + DOIGTS.map(([d, w]) => trait(d, w + 7, "#3b2a4a") + trait(d, w, "#eeb287") + `<path d="${d}" stroke="#ffd9b8" stroke-width="${w / 3}" transform="translate(-1 -4)"/>`
+      + `<path d="${d}" stroke="#3b2a4a" stroke-width="${w + 7}" pathLength="100" stroke-dasharray="52 200" stroke-linecap="butt"/><path d="${d}" stroke="#17a398" stroke-width="${w}" pathLength="100" stroke-dasharray="46 200" stroke-linecap="butt"/>`).join("")
+    + '<path d="M22 56 C40 50 54 42 72 42 C96 42 110 56 110 78 C110 100 96 114 74 114 C54 114 40 104 22 98 Z" fill="#17a398" stroke="#3b2a4a" stroke-width="4"/>'
+    + '<path d="M34 94 C50 102 62 107 76 106 C92 105 102 94 103 80" stroke="#0e776f" stroke-width="6"/><path d="M48 55 C58 50 68 48 78 50" stroke="#7fe0d6" stroke-width="5"/>'
+    + '<g stroke="#ffe9b0" stroke-width="5"><circle cx="76" cy="63" r="5"/><path d="M76 69 V98 M66 77 H86 M59 85 C62 95 69 98 76 98 C83 98 90 95 93 85"/></g>'
+    + '<path d="M14 48 C22 46 30 48 32 54 C36 68 36 86 32 100 C30 106 22 108 14 106 C18 88 18 66 14 48 Z" fill="#ffc93c" stroke="#3b2a4a" stroke-width="4"/></g></svg>';
   const pick = a => a[Math.floor(Math.random() * a.length)];
   // eslint-disable-next-line no-unsanitized/property -- relu : texte échappé par esc(), nombres, ou catalogue du site
   function overlay(cls, color, html) { const el = document.createElement("div"); el.className = cls; el.style.setProperty("--c", color); if (html != null) el.innerHTML = html; document.body.appendChild(el); return el; }
@@ -1074,9 +1079,9 @@
     if (reduceMotion()) return;
     const c = charOf(kid), { cx, cy } = boxCenter(btn), els = [];
     if (c.power === "arm") {
-      const arm = overlay("arm", c.color, '<span class="speed s1"></span><span class="speed s2"></span><span class="speed s3"></span><span class="limb"></span>' + FIST);
+      const arm = overlay("arm", c.color, '<span class="speed s1"></span><span class="speed s2"></span><span class="speed s3"></span><span class="limb"></span><span class="choc"></span>' + MAIN);
       arm.style.top = cy + "px"; arm.style.setProperty("--w", Math.max(60, document.documentElement.clientWidth - cx - 24) + "px");
-      const pow = overlay("pow", c.color); pow.textContent = pick(c.words); pow.style.left = cx + "px"; pow.style.top = (cy - 80) + "px";
+      const pow = overlay("pow", c.color); pow.textContent = pick(c.words); pow.style.left = Math.max(62, cx) + "px"; pow.style.top = Math.max(62, cy - 112) + "px";
       els.push(arm, pow);
       return setTimeout(() => els.forEach(x => x.remove()), 2500);
     }
